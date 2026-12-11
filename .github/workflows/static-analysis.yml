@@ -1,0 +1,163 @@
+name: Static Analysis and Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  static-analysis:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies and analyzers
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install black flake8 flake8-cognitive-complexity pyrefly vulture bandit types-requests
+          mkdir -p ci_logs
+
+      - name: 1. Format check (black)
+        run: |
+          set -o pipefail
+          black --check --diff . 2>&1 | tee ci_logs/01_black.txt
+
+      - name: 2. Style and basic errors (flake8)
+        run: |
+          set -o pipefail
+          flake8 --extend-ignore=CCR001 src 2>&1 | tee ci_logs/02_flake8.txt
+
+      - name: 3. Cognitive complexity (flake8-cognitive-complexity)
+        run: |
+          set -o pipefail
+          flake8 --select=CCR001 --max-cognitive-complexity=7 src 2>&1 | tee ci_logs/03_cognitive.txt
+
+      - name: 4. Static type checking (pyrefly)
+        run: |
+          set -o pipefail
+          pyrefly check --config pyrefly.toml 2>&1 | tee ci_logs/04_pyrefly.txt
+
+      - name: 5. Dead code analysis (vulture)
+        run: |
+          set -o pipefail
+          vulture src vulture_whitelist.py 2>&1 | tee ci_logs/05_vulture.txt
+
+      - name: 6. Security analysis (bandit)
+        run: |
+          set -o pipefail
+          bandit -r src 2>&1 | tee ci_logs/06_bandit.txt
+
+      - name: 7. Run unit and system tests (pytest)
+        run: |
+          set -o pipefail
+          pytest -v 2>&1 | tee ci_logs/07_pytest.txt
+
+      - name: Build and publish factual markdown report
+        run: |
+          python - <<'EOF'
+          import os
+          import subprocess
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def get_version(cmd: list[str]) -> str:
+              return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT).strip().splitlines()[0]
+
+          checks = [
+              ("1. black", "black --check --diff .", "ci_logs/01_black.txt"),
+              ("2. flake8", "flake8 --extend-ignore=CCR001 src", "ci_logs/02_flake8.txt"),
+              (
+                  "3. flake8-cognitive-complexity",
+                  "flake8 --select=CCR001 --max-cognitive-complexity=7 src",
+                  "ci_logs/03_cognitive.txt",
+              ),
+              ("4. pyrefly", "pyrefly check --config pyrefly.toml", "ci_logs/04_pyrefly.txt"),
+              ("5. vulture", "vulture src vulture_whitelist.py", "ci_logs/05_vulture.txt"),
+              ("6. bandit", "bandit -r src", "ci_logs/06_bandit.txt"),
+              ("7. pytest", "pytest -v", "ci_logs/07_pytest.txt"),
+          ]
+
+          versions = [
+              f"- Python: `{get_version(['python', '--version'])}`",
+              f"- black: `{get_version(['black', '--version'])}`",
+              f"- flake8: `{get_version(['flake8', '--version'])}`",
+              f"- pyrefly: `{get_version(['pyrefly', '--version'])}`",
+              f"- vulture: `{get_version(['vulture', '--version'])}`",
+              f"- bandit: `{get_version(['bandit', '--version'])}`",
+              f"- pytest: `{get_version(['pytest', '--version'])}`",
+          ]
+
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+          repo = os.getenv("GITHUB_REPOSITORY", "local")
+          sha = os.getenv("GITHUB_SHA", "local")
+          ref = os.getenv("GITHUB_REF_NAME", "local")
+
+          lines = [
+              "# Отчёт по результатам статического анализа и тестирования (фактическая часть)",
+              "",
+              f"- Репозиторий: `{repo}`",
+              f"- Ветка / ссылка: `{ref}`",
+              f"- Коммит: `{sha}`",
+              f"- Дата запуска: `{now}`",
+              "",
+              "## Версии инструментов",
+              "",
+              *versions,
+              "",
+              "## Сводка проверок",
+              "",
+              "| Шаг | Команда | Код возврата | Статус |",
+              "| --- | --- | :---: | :---: |",
+          ]
+
+          for title, cmd, _ in checks:
+              lines.append(f"| {title} | `{cmd}` | `0` | PASS |")
+
+          lines.extend(["", "## Консольный вывод проверок", ""])
+
+          for title, cmd, log_file in checks:
+              output = Path(log_file).read_text(encoding="utf-8").strip()
+              if not output:
+                  output = "(вывод пуст, замечаний не обнаружено)"
+              lines.extend(
+                  [
+                      f"### {title}",
+                      "",
+                      f"Команда: `{cmd}`",
+                      "",
+                      "```text",
+                      output,
+                      "```",
+                      "",
+                  ]
+              )
+
+          report_text = "\n".join(lines)
+          Path("static-analysis-report.md").write_text(report_text, encoding="utf-8")
+
+          summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(report_text)
+                  fh.write("\n")
+          EOF
+
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-analysis-report
+          path: static-analysis-report.md
+          retention-days: 30
