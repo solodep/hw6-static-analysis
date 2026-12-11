@@ -159,7 +159,7 @@ class AccountManager:
         response = auth_source.register(login, password)
         if response.code == OperationResponse.SUCCEED:
             answer = response.body
-            if answer and isinstance(answer, int):
+            if isinstance(answer, int):
                 account = Account(login)
                 account.active_session = answer
                 account.init_data_storage(self.server_accounts_data)
@@ -210,7 +210,7 @@ class AccountManager:
     def call_logout(self, account: Account) -> OperationResponse:
         auth_source = self._require_auth_source()
         active_session = account.get_active_session()
-        if not active_session:
+        if active_session is None:
             return OperationResponse(code=OperationResponse.NOT_LOGGED)
         response = auth_source.logout(account.get_login(), active_session)
         match response.code:
