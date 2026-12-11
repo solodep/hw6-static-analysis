@@ -94,7 +94,8 @@ jobs:
           from pathlib import Path
 
           def get_version(cmd: list[str]) -> str:
-              return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT).strip().splitlines()[0]
+              out = subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+              return " ".join(out.split())
 
           checks = [
               ("1. black", "black --check --diff .", "ci_logs/01_black.txt"),
