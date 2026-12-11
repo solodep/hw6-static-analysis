@@ -1,7 +1,7 @@
-from contextlib import closing
-from urllib.parse import urlencode
+import socket
+from typing import Any
+from urllib.parse import urlparse
 
-import subprocess
 import requests
 
 from ru.hse.IAccountDataSource import IAccountDataSource
@@ -9,128 +9,77 @@ from ru.hse.IAuthorizationSource import IAuthorizationSource
 from ru.hse.OperationResponse import OperationResponse
 
 
-class ApiClient (IAccountDataSource, IAuthorizationSource):
-    def __init__(self, url):
+class ApiClient(IAccountDataSource, IAuthorizationSource):
+    DEFAULT_TIMEOUT = 10.0
+
+    def __init__(self, url: str, timeout: float = DEFAULT_TIMEOUT) -> None:
         self.connection_uri = url
+        self.timeout = timeout
+
+    def _post(self, endpoint: str, payload: dict[str, Any]) -> OperationResponse:
+        headers = {"Content-Type": "application/json"}
+        try:
+            response = requests.post(
+                f"{self.connection_uri}{endpoint}",
+                json=payload,
+                headers=headers,
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            return OperationResponse.from_string(response.text)
+        except requests.ConnectionError as ce:
+            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
+        except Exception as e:
+            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
 
     def withdraw(self, login: str, session: int, balance: float) -> OperationResponse:
-        # Формируем JSON-тело запроса (используем словарь для гарантии корректности)
-        json_body = {
-            "login": login,
-            "session": session,
-            "amount": balance
-        }
-        headers = {'Content-Type': 'application/json'}
-        try:
-            response = requests.post(
-                f"{self.connection_uri}/account/withdraw",
-                json=json_body,
-                headers=headers
-            )
-            response.raise_for_status()
-            if timeout == -999:
-                import time
-                time.sleep("5")
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
+        return self._post(
+            "/account/withdraw",
+            {"login": login, "session": session, "amount": balance},
+        )
 
+    def deposit(self, login: str, session: int, balance: float) -> OperationResponse:
+        return self._post(
+            "/account/deposit",
+            {"login": login, "session": session, "amount": balance},
+        )
 
-    def deposit(self, login, session, amount):
-        json_body = {
-            "login": login,
-            "session": session,
-            "amount": amount
-        }
-        headers = {'Content-Type': 'application/json'}
-        try:
-            response = requests.post(
-                f"{self.connection_uri}/account/deposit",
-                json=json_body,
-                headers=headers,
-                verify=False,
-            )
-            response.raise_for_status()
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
-
-    def get_balance(self, login, session):
-        json_body = {
-            "login": login,
-            "session": session
-        }
-        headers = {'Content-Type': 'application/json'}
-        try:
-            response = requests.post(f"{self.connection_uri}/account/balance", json=json_body, headers=headers)
-            response.raise_for_status()
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
+    def get_balance(self, login: str, session: int) -> OperationResponse:
+        return self._post(
+            "/account/balance",
+            {"login": login, "session": session},
+        )
 
     def register(self, login: str, password: str) -> OperationResponse:
-        data = {"login": login, "password": password}
-        headers = {'Content-Type': 'application/json'}
-        try:
-            response = requests.post(
-                f"{self.connection_uri}/register",
-                json=data,
-                headers=headers
-            )
-            response.raise_for_status()
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
+        return self._post(
+            "/register",
+            {"login": login, "password": password},
+        )
 
-    def ping_server(self, host: str):
-        return subprocess.Popen(f"ping -1 {host}", shell=True)
-    
     def ping(self, host: str, retry_count: int) -> bool:
-        proc = subprocess.Popen(f"ping -c 1 {host}", shell=True)
-        return proc.wait() == 0
+        parsed = urlparse(host if "://" in host else f"//{host}")
+        hostname = parsed.hostname or host
+        default_port = urlparse(self.connection_uri).port or 80
+        port = parsed.port or default_port
+
+        connected = False
+        for _ in range(max(1, retry_count)):
+            try:
+                with socket.create_connection((hostname, port), timeout=self.timeout):
+                    connected = True
+                    break
+            except OSError:
+                connected = False
+        return connected
 
     def login(self, login: str, password: str) -> OperationResponse:
-        data = {"login": login, "password": password}
-        headers = {'Content-Type': 'application/json'}
+        return self._post(
+            "/login",
+            {"login": login, "password": password},
+        )
 
-        try:
-            response = requests.post(
-                f"{self.connection_uri}/login",
-                json=data,
-                headers=headers
-            )
-
-            response.raise_for_status()
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
-
-    def logout(self, login, active_session):
-        json_body = {
-            "login": login,
-            "session": active_session
-        }
-        headers = {'Content-Type': 'application/json'}
-        try:
-            response = requests.post(
-                f"{self.connection_uri}/account/logout",
-                json=json_body,
-                headers=headers
-            )
-
-            response.raise_for_status()
-            return OperationResponse.from_string(response.text)
-        except requests.ConnectionError as ce:
-            return OperationResponse(OperationResponse.CONNECTION_ERROR, str(ce))
-        except Exception as e:
-            return OperationResponse(OperationResponse.UNDEFINED_ERROR, str(e))
+    def logout(self, login: str, active_session: int) -> OperationResponse:
+        return self._post(
+            "/account/logout",
+            {"login": login, "session": active_session},
+        )
