@@ -59,18 +59,17 @@ class ApiClient(IAccountDataSource, IAuthorizationSource):
     def ping(self, host: str, retry_count: int) -> bool:
         parsed = urlparse(host if "://" in host else f"//{host}")
         hostname = parsed.hostname or host
-        default_port = urlparse(self.connection_uri).port or 80
-        port = parsed.port or default_port
+        server = parsed if parsed.scheme else urlparse(self.connection_uri)
+        default_port = {"http": 80, "https": 443}.get(server.scheme, 80)
+        port = parsed.port or server.port or default_port
 
-        connected = False
         for _ in range(max(1, retry_count)):
             try:
                 with socket.create_connection((hostname, port), timeout=self.timeout):
-                    connected = True
-                    break
+                    return True
             except OSError:
-                connected = False
-        return connected
+                continue
+        return False
 
     def login(self, login: str, password: str) -> OperationResponse:
         return self._post(

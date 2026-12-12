@@ -24,7 +24,7 @@
 
 ### 2.1. `black` (форматирование кода)
 
-**Вывод до исправления** (`black --check --diff src` и `black --check tests`):
+**Сокращённый вывод до исправления** (`black --check --diff src`):
 
 ```text
 would reformat src/ru/hse/Account.py
@@ -36,10 +36,10 @@ would reformat src/ru/hse/client/ApiClient.py
 error: cannot format src/ru/hse/client/AccountManager.py
 would reformat src/ru/hse/OperationResponse.py
 Oh no!
-7 files would be reformatted, 4 files would be left unchanged, 1 file would fail to reformat.
+7 files would be reformatted, 3 files would be left unchanged, 1 file would fail to reformat.
 ```
 
-На каталоге `tests/` дополнительно требовалось переформатирование всех 5 файлов тестов (`5 files would be reformatted`).
+Команда `black --check tests` отдельно показала, что все 5 файлов тестов требовали форматирования (`5 files would be reformatted`).
 
 **Причина и исправление:**
 - Главной проблемой стала синтаксическая ошибка в `src/ru/hse/client/AccountManager.py`: объявление `def call_register(...)` на строке 97 находилось без отступа на уровне модуля, а следующий метод `def call_login(...)` на строке 117 имел отступ 4 пробела. Из-за этого парсер выдавал `IndentationError`, что блокировало и `black`, и все последующие анализаторы.
@@ -50,7 +50,7 @@ Oh no!
 
 ```text
 All done!
-17 files would be left unchanged.
+18 files would be left unchanged.
 ```
 Код возврата: `0`.
 
@@ -58,7 +58,7 @@ All done!
 
 ### 2.2. `flake8` (стиль и базовые ошибки)
 
-**Вывод до исправления** (`flake8 --extend-ignore=CCR001 src`, исходный код):
+**Выдержка из вывода до исправления** (`flake8 --extend-ignore=CCR001 src`, исходный код):
 
 ```text
 src/ru/hse/Account.py:1:1: F401 'string' imported but unused
@@ -214,7 +214,7 @@ INFO 0 errors
 
 ### 2.5. `vulture` (поиск мёртвого кода в `src/`)
 
-**Вывод до исправления** (`vulture src`, после починки отступа `AccountManager.py`):
+**Выдержка из вывода до исправления** (`vulture src`, после починки отступа `AccountManager.py`):
 
 ```text
 src/ru/hse/Account.py:60: unreachable code after 'return' (100% confidence)
@@ -270,7 +270,7 @@ src/ru/hse/OperationResponse.py:130..139: unused attribute 'ACCOUNT_MANAGER_RESP
 
 Проверка выполняется без фильтрации по уровню (`bandit -r src`, учитываются Low, Medium и High).
 
-**Вывод до исправления** (`bandit -r src`, после починки отступа `AccountManager.py`):
+**Сводка срабатываний до исправления** (`bandit -r src`, после починки отступа `AccountManager.py`):
 
 ```text
 >> [B311:blacklist] Low/High   src/ru/hse/Account.py:15             random.Random(hash(login))
@@ -297,6 +297,8 @@ Total issues (by severity): Low: 7, Medium: 6, High: 3 (итого 16)
 | `B107` | Low | `AccountManager.py:29` | Дефолтное значение `password: str = ""` в `get_encoded_password` | Значение по умолчанию заменено на `Optional[str] = None`; поведение для `None` и `""` не изменилось |
 | `B101` | Low | `AccountManager.py:98, 118, 139` | `assert` в рабочем коде отключается при запуске `python -O` (CWE-703) | Заменены на метод `_require_auth_source()`, который явно выбрасывает `OperationException(OperationResponse(code=OperationResponse.NULL_ARGUMENT))` |
 
+У `ping` со схемой и без явного порта раньше мог использоваться порт базового адреса клиента. Теперь при передаче полного URL `ping` использует его порт или стандартный порт схемы (80 для HTTP, 443 для HTTPS). Для имени хоста без порта используются настройки базового адреса. Проверка с подменой сокета выявила три ошибки выбора порта. После правки прошли все шесть сценариев.
+
 **Вывод после исправления** (`bandit -r src`):
 
 ```text
@@ -304,7 +306,7 @@ Test results:
 	No issues identified.
 
 Code scanned:
-	Total lines of code: 659
+	Total lines of code: 658
 	Total lines skipped (#nosec): 0
 	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 0
 
@@ -324,7 +326,7 @@ Files skipped (0):
 
 ### 3.1. Анализ `tests/` с помощью `vulture tests`
 
-Всего обнаружено **117** срабатываний (все с уверенностью 60%). Их нужно разделить на ложные срабатывания из-за специфики `pytest`/`unittest.mock` и реальный мёртвый код в тестах:
+В исходных тестах было **117** срабатываний, в текущих осталось **116** (все с уверенностью 60%).
 
 | Категория | Находка | Кол-во | Тип | Пояснение |
 | --- | --- | :---: | --- | --- |
@@ -334,17 +336,18 @@ Files skipped (0):
 | Локальные переменные | `unused variable 'encoded_password'` | 28 | Реальный мёртвый код | Переменная вычисляется в секции `# arrange` (`AccountManager.get_encoded_password(...)`), но дальше в тесте не используется. Это артефакт переноса тестов с Java (где закодированный пароль передавался в `expect(...)` у EasyMock) |
 | Локальные переменные | `unused variable 'encodedIncorrect'` (`TestServerlessAccountManagerAuth.py:48, 96, 131`) | 3 | Реальный мёртвый код | Тот же артефакт переноса с Java: переменная объявляется и не читается |
 | Локальные переменные | `unused variable 'manager'` (`TestServerlessAccountManagerAuth.py:282`) | 1 | Реальный мёртвый код | `manager = None` в `test_account_manager_init_null_argument_first` не используется |
-| Опечатка в имени поля | `unused attribute 'activeSession'` (`TestServerlessClientIntegrationAuth.py:183`) | 1 | Реальный баг / мёртвый код | В `test_client_logout_not_logged_local` написано `a.activeSession = session_id` (camelCase из Java) вместо `a.active_session`. Создаётся лишний неиспользуемый атрибут; тест проходит лишь потому, что `AccountManager.logout` сначала проверяет отсутствие логина в `self.active_accounts` |
 
-Итого по `vulture tests`: **84 ложных срабатывания** (моки и фикстура) и **33 реальных случая мёртвого кода** (включая 1 реальную опечатку в тесте).
+Срабатывание `unused attribute 'activeSession'` было реальным. В `test_client_logout_not_logged_local` атрибут `a.activeSession` исправлен на `a.active_session`. Тест и раньше проходил, потому что `AccountManager.logout` сначала проверяет наличие логина в `self.active_accounts`. Теперь в тесте значение сессии записывается в нужное поле.
+
+В текущей версии `vulture tests` показывает **84 ложных срабатывания** по мокам и фикстуре и **32 неиспользуемые локальные переменные**.
 
 ### 3.2. Анализ `tests/` с помощью `bandit -r tests`
 
-Всего обнаружено **182** замечания, все имеют уровень **Low** (Medium: 0, High: 0):
+Всего обнаружено **183** замечания, все имеют уровень **Low** (Medium: 0, High: 0). Одно срабатывание `B101` добавилось после появления теста на выбор порта в `ping`.
 
 | Код Bandit | Кол-во | Примеры расположения | Оценка и пояснение |
 | --- | :---: | --- | --- |
-| `B101: assert_used` | 142 | Все 5 файлов в `tests/` | **Ложное срабатывание для тестов.** Оператор `assert` является основным способом проверки условий в `pytest` (с переписыванием AST), тесты не запускаются с ключом `-O` |
+| `B101: assert_used` | 143 | Все 6 файлов в `tests/` | **Ложное срабатывание для тестов.** Оператор `assert` является основным способом проверки условий в `pytest` (с переписыванием AST), тесты не запускаются с ключом `-O` |
 | `B105: hardcoded_password_string` | 33 | `TestServerlessAccountManagerAuth.py:20, 47`, `TestServerlessClientIntegrationAuth.py`, `TestServerlessClientIntegrationData.py` | **Ложное срабатывание для тестов.** Это фиктивные тестовые значения (`"somePassword"`, `"wrongPassword"`), а не реальные учётные данные |
 | `B311: blacklist` | 2 | `TestServerClientSystem.py:72, 86` (`randint(0, 2000)`) | **Ложное срабатывание.** `randint` нужен лишь для генерации уникального суффикса тестового логина (`loginRegisterCorrect_<n>`), криптостойкость здесь не требуется |
 | `B110: try_except_pass` | 2 | `TestServerClientSystem.py:52, 64` | **Приемлемо в контексте cleanup.** Подавление ошибок при отправке `"stop\n"` и `process.kill()` в teardown фикстуры `server_for_tests`, когда процесс Java-сервера уже мог завершиться (для большей аккуратности можно было бы сузить до `OSError`) |
@@ -361,7 +364,7 @@ Files skipped (0):
   1. **Гонка инициализации маршрутов в `HomeTask04Java.jar`:** `ApiServer` сначала открывает TCP-порт (`Javalin.start(7000)`), и только потом регистрирует маршруты (`/register`, `/login` и т. д.) и выводит `Server is running on http://localhost:7000`. В фикстуре `TestServerClientSystem.py` функция `_wait_port` ориентировалась только на открытый порт, из-за чего на CI-раннере запросы на `/register` уходили раньше регистрации роута и получали `404`. В workflow сервер запускается до `pytest` с ожиданием строки `Server is running on http://localhost:7000` в логе и передачей `SERVER_URL=http://localhost:7000` (механизм внешнего сервера уже предусмотрен в `TestServerClientSystem.py`).
   2. **Нулевой `session_id` на чистой БД HSQLDB:** в `ServerStorage` таблица `sessions` создаётся с `GENERATED BY DEFAULT AS IDENTITY`, где первое значение равно `0`. На чистом окружении CI первый вызов `register` возвращал `SUCCEED[0]`, который отбрасывался проверкой `if answer and isinstance(answer, int):` в `AccountManager.call_register` (в `call_login` при этом уже стояло `isinstance(answer, int)`). Аналогично `if not active_session:` в `AccountManager.call_logout` и `assert account.active_session` в `TestServerClientSystem.py` интерпретировали `0` как отсутствие сессии. Проверки исправлены на `isinstance(answer, int)` и `is None` / `is not None`.
 
-После исправлений все **71 тест** (`TestServerClientSystem`, `TestServerlessAccountManagerAuth`, `TestServerlessAccountModuleData`, `TestServerlessClientIntegrationAuth`, `TestServerlessClientIntegrationData`) стабильно проходят с чистой базой данных как локально, так и в GitHub Actions.
+После этих исправлений все **71 исходный тест** прошли на чистой базе в GitHub Actions. В текущей версии добавлен параметризованный тест на выбор порта для `ping`. Локально на чистой базе прошли все **77 тестов**.
 
 ### 4.2. Описание workflow `.github/workflows/static-analysis.yml`
 
